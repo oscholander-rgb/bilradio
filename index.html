@@ -12,24 +12,28 @@ h1{font:italic 900 52px/1 "Arial Narrow",system-ui;color:var(--hot);margin:0 0 4
 button{font:inherit;font-weight:700;border:0;border-radius:99px;padding:12px 20px;background:var(--fg);color:var(--bg)}
 #go{display:block;width:220px;height:220px;margin:28px auto;font-size:30px;background:var(--sun)}
 input{box-sizing:border-box;width:100%;font:inherit;padding:10px;margin:4px 0 12px;border-radius:8px;border:1px solid var(--fg);background:transparent;color:inherit}
+#moods{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+#moods label{border:2px solid var(--hot);border-radius:99px;padding:8px 14px}
+#moods label:has(:checked){background:var(--hot);color:var(--bg)}
+#moods input{width:auto;margin:0 6px 0 0}
 #status{min-height:3em}
 </style>
 </head>
 <body>
 <h1>Bilradion</h1>
 <p id="status">Parkera, tryck på start och kör.</p>
+<div id="moods"></div>
 <button id="go">Starta</button>
 <details id="setup">
 <summary>Inställningar</summary>
 <label>Spotify Client ID<input id="cid"></label>
-<label>Din musiksmak (genrer, kommatecken)<input id="genres" placeholder="rock, hip hop, svensk pop"></label>
 <button id="login">Logga in på Spotify</button>
 </details>
 <script>
 const $=id=>document.getElementById(id), say=t=>$('status').textContent=t;
 const redirect=location.origin+location.pathname;
 const get=k=>localStorage.getItem('radio_'+k)||'', set=(k,v)=>localStorage.setItem('radio_'+k,v);
-for(const k of ['cid','genres']){$(k).value=get(k);$(k).oninput=e=>set(k,e.target.value.trim())}
+for(const k of ['cid']){$(k).value=get(k);$(k).oninput=e=>set(k,e.target.value.trim())}
 if(!get('refresh'))$('setup').open=true;
 
 async function token(body){
@@ -70,6 +74,8 @@ async function football(){
   const local=games.find(e=>/AIK|Djurg|Hammarby/i.test(e.name));
   return local||games[0];
 }
+const MOODS={'⚡ Pepp':['dance pop','power pop'],'😌 Lugn':['chill','acoustic'],'🎉 Fest':['house','eurodance'],'🌧️ Deppig':['sad','singer-songwriter'],'📼 Nostalgi':['80s','90s'],'🎸 Ös':['hard rock','punk']};
+for(const m in MOODS)$('moods').insertAdjacentHTML('beforeend',`<label><input type="checkbox" value="${m}">${m}</label>`);
 const pick=a=>a[Math.floor(Math.random()*a.length)];
 const mix=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
 const speak=text=>new Promise(done=>{
@@ -83,17 +89,25 @@ async function api(path,access,method='GET',body){
   const t=await r.text();
   try{return t?JSON.parse(t):{}}catch{return {}}
 }
-async function build(access,mood,city,match){
-  const vibe={morgon:'morning',dag:'feel good',kvall:'evening drive',natt:'night drive',regn:'rainy day'}[mood];
-  const genres=(get('genres')||'pop,rock').split(',').map(x=>x.trim()).filter(Boolean);
-  const queries=[vibe,...mix(genres).slice(0,3).map(g=>`genre:"${g}"`)];
-  if(city)queries.push(city);
-  if(match)queries.push('football anthem');
-  const found=await Promise.all(queries.map(q=>api('/search?'+new URLSearchParams({q,type:'track',limit:10,offset:Math.floor(Math.random()*4)*10}),access)));
-  const top=await api('/me/top/tracks?limit=50&time_range=medium_term',access);
-  const fresh=found.flatMap(f=>mix(f.tracks?.items||[]).slice(0,5));
-  const uris=mix([...new Set([...mix(top.items||[]).slice(0,12),...fresh].map(t=>t.uri))]);
-  if(!uris.length)throw Error('Hittade inga låtar. Kontrollera genrerna.');
+async function build(access,daytime){
+  const ranges=['short_term','medium_term','long_term'];
+  const [tracks,artists]=await Promise.all([
+    Promise.all(ranges.map(r=>api('/me/top/tracks?limit=50&time_range='+r,access))),
+    api('/me/top/artists?limit=30&time_range=medium_term',access)]);
+  const known=new Set(tracks.flatMap(t=>t.items||[]).map(t=>t.id));
+  const mine=mix([...new Set((artists.items||[]).flatMap(a=>a.genres||[]))]);
+  const taste=mine.length?mine:mix((artists.items||[]).map(a=>a.name));
+  const field=mine.length?'genre':'artist';
+  const chosen=[...document.querySelectorAll('#moods input:checked')].flatMap(i=>MOODS[i.value]);
+  const vibe={morgon:'morning',dag:'feel good',kvall:'evening',natt:'night',regn:'rain'}[daytime];
+  const queries=taste.slice(0,4).map(t=>`${field}:"${t}"`);
+  if(chosen.length)for(const g of mix(chosen).slice(0,4))queries.push(g.endsWith('0s')?`year:${g==='80s'?'1980-1989':'1990-1999'} ${queries[0]||''}`:`genre:"${g}"`);
+  else queries.push(vibe);
+  const search=q=>api('/search?'+new URLSearchParams({q,type:'track',limit:10,offset:Math.floor(Math.random()*5)*10}),access);
+  const found=await Promise.all(queries.map(search));
+  const fresh=found.flatMap(f=>mix((f.tracks?.items||[]).filter(t=>!known.has(t.id))).slice(0,chosen.length?5:7));
+  const uris=mix([...new Set(fresh.map(t=>t.uri))]);
+  if(!uris.length)throw Error('Hittade inga nya låtar. Tryck på Starta igen.');
   const name='Bilradio auto '+new Date().toLocaleString('sv-SE',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
   const id=(await api('/me/playlists',access,'POST',{name,public:false})).id;
   await api(`/playlists/${id}/items`,access,'PUT',{uris});
@@ -109,7 +123,7 @@ $('go').onclick=async()=>{
     const [{w,city,spot},match]=await Promise.all([around(),football()]);
     const h=new Date().getHours();
     const mood=w&&w.weather_code>=51?'regn':h<5||h>=22?'natt':h<10?'morgon':h<17?'dag':'kvall';
-    const id=await build(access,mood,city,match);
+    const id=await build(access,mood);
     const hello={morgon:'God morgon',dag:'Hej hej',kvall:'God kväll',natt:'Sent ute i natt',regn:'Vindrutetorkarna på'}[mood];
     let line=`${hello}${city?', '+city:''}! Du lyssnar på Bilradion.`;
     if(w)line+=` Det är ${Math.round(w.temperature_2m)} grader ute.`;
