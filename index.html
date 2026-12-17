@@ -80,7 +80,7 @@ const pick=a=>a[Math.floor(Math.random()*a.length)];
 const mix=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
 const speak=(text,lang='sv-SE',pitch=1,rate=1)=>new Promise(done=>{
   const u=new SpeechSynthesisUtterance(text);u.lang=lang;u.pitch=pitch;u.rate=rate;u.onend=u.onerror=done;
-  speechSynthesis.speak(u);setTimeout(done,25000);
+  speechSynthesis.speak(u);setTimeout(done,Math.min(25000,2500+text.length*90));
 });
 async function api(path,access,method='GET',body){
   const r=await fetch('https://api.spotify.com/v1'+path,{method,headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});
@@ -198,6 +198,9 @@ $('go').onclick=async()=>{
   try{
     say('Ställer in stationen…');
     const access=await token({grant_type:'refresh_token',refresh_token:get('refresh')});
+    const d=(await api('/me/player/devices',access)).devices||[];
+    const dev=d.find(x=>x.is_active)||d.find(x=>x.type==='Smartphone');
+    if(!dev)throw Error('Öppna Spotify, spela en sekund, gå tillbaka hit och tryck på start.');
     const [{w,city,spot},match]=await Promise.all([around(),football()]);
     const h=new Date().getHours();
     const mood=w&&w.weather_code>=51?'regn':h<5||h>=22?'natt':h<10?'morgon':h<17?'dag':'kvall';
@@ -212,9 +215,6 @@ $('go').onclick=async()=>{
     line+=` Klockan är ${new Date().toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'})}.`;
     say(line+" Let's go, slay queens!");
     await speak(line);await speak("Let's go, slay queens!",'en-US');
-    const d=(await api('/me/player/devices',access)).devices||[];
-    const dev=d.find(x=>x.is_active)||d.find(x=>x.type==='Smartphone');
-    if(!dev)throw Error('Öppna Spotify, spela en sekund, gå tillbaka hit och tryck på start.');
     await api('/me/player/play?device_id='+dev.id,access,'PUT',{context_uri:'spotify:playlist:'+id});
     startDJ(moods,city);
   }catch(e){say(e.message)}
