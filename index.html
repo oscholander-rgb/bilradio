@@ -22,19 +22,14 @@ input{box-sizing:border-box;width:100%;font:inherit;padding:10px;margin:4px 0 12
 <details id="setup">
 <summary>Inställningar</summary>
 <label>Spotify Client ID<input id="cid"></label>
-<p>Klistra in spellistlänkar från Spotify.</p>
-<label>Morgon<input id="morgon"></label>
-<label>Dag<input id="dag"></label>
-<label>Kväll<input id="kvall"></label>
-<label>Natt<input id="natt"></label>
-<label>Regn och snö<input id="regn"></label>
+<label>Din musiksmak (genrer, kommatecken)<input id="genres" placeholder="rock, hip hop, svensk pop"></label>
 <button id="login">Logga in på Spotify</button>
 </details>
 <script>
 const $=id=>document.getElementById(id), say=t=>$('status').textContent=t;
 const redirect=location.origin+location.pathname;
 const get=k=>localStorage.getItem('radio_'+k)||'', set=(k,v)=>localStorage.setItem('radio_'+k,v);
-for(const k of ['cid','morgon','dag','kvall','natt','regn']){$(k).value=get(k);$(k).oninput=e=>set(k,e.target.value.trim())}
+for(const k of ['cid','genres']){$(k).value=get(k);$(k).oninput=e=>set(k,e.target.value.trim())}
 if(!get('refresh'))$('setup').open=true;
 
 async function token(body){
@@ -49,48 +44,84 @@ $('login').onclick=async()=>{
   const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v));
   const c=btoa(String.fromCharCode(...new Uint8Array(h))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
   set('verifier',v);
-  location.href='https://accounts.spotify.com/authorize?'+new URLSearchParams({client_id:get('cid'),response_type:'code',redirect_uri:redirect,code_challenge_method:'S256',code_challenge:c,scope:'user-modify-playback-state user-read-playback-state'});
+  location.href='https://accounts.spotify.com/authorize?'+new URLSearchParams({client_id:get('cid'),response_type:'code',redirect_uri:redirect,code_challenge_method:'S256',code_challenge:c,scope:'user-modify-playback-state user-read-playback-state user-top-read playlist-modify-private'});
 };
 const code=new URLSearchParams(location.search).get('code');
 if(code)token({grant_type:'authorization_code',code,redirect_uri:redirect,code_verifier:get('verifier')})
   .then(()=>{history.replaceState(null,'',redirect);$('setup').open=false;say('Inloggad. Tryck på start.')}).catch(e=>say(e.message));
 
-async function weather(){
-  try{
-    const p=await new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(ok,no,{timeout:8000}));
-    const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.coords.latitude}&longitude=${p.coords.longitude}&current=temperature_2m,weather_code`);
-    return (await r.json()).current;
-  }catch{return null}
+const json=async url=>{try{const r=await fetch(url,{signal:AbortSignal.timeout(6000)});return r.ok?await r.json():null}catch{return null}};
+async function around(){
+  let p;
+  try{p=(await new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(ok,no,{timeout:8000}))).coords}catch{return {}}
+  const at=`latitude=${p.latitude}&longitude=${p.longitude}`;
+  const [w,g,n]=await Promise.all([
+    json(`https://api.open-meteo.com/v1/forecast?${at}&current=temperature_2m,weather_code`),
+    json(`https://api.bigdatacloud.net/data/reverse-geocode-client?${at}&localityLanguage=sv`),
+    json(`https://sv.wikipedia.org/w/api.php?action=query&list=geosearch&gscoord=${p.latitude}%7C${p.longitude}&gsradius=3000&gslimit=20&format=json&origin=*`)
+  ]);
+  const spots=n?.query?.geosearch||[];
+  return {w:w?.current,city:g?.city||g?.locality,spot:pick(spots)?.title};
 }
+async function football(){
+  const lists=await Promise.all(['swe.1','uefa.champions','eng.1'].map(l=>json(`https://site.api.espn.com/apis/site/v2/sports/soccer/${l}/scoreboard`)));
+  const today=new Date().toDateString();
+  const games=lists.flatMap(x=>x?.events||[]).filter(e=>new Date(e.date).toDateString()===today);
+  const local=games.find(e=>/AIK|Djurg|Hammarby/i.test(e.name));
+  return local||games[0];
+}
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const mix=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
 const speak=text=>new Promise(done=>{
   const u=new SpeechSynthesisUtterance(text);u.lang='sv-SE';u.onend=u.onerror=done;
   speechSynthesis.speak(u);setTimeout(done,15000);
 });
-async function spotify(path,access,options={}){
-  return fetch('https://api.spotify.com/v1/me/player'+path,{...options,headers:{Authorization:'Bearer '+access}});
+async function api(path,access,method='GET',body){
+  const r=await fetch('https://api.spotify.com/v1'+path,{method,headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});
+  if(r.status===403)throw Error('Spotify nekade. Tryck på Logga in på Spotify igen.');
+  if(!r.ok)throw Error('Spotify-fel '+r.status+'. Försök igen.');
+  const t=await r.text();
+  try{return t?JSON.parse(t):{}}catch{return {}}
+}
+async function build(access,mood,city,match){
+  const vibe={morgon:'morning',dag:'feel good',kvall:'evening drive',natt:'night drive',regn:'rainy day'}[mood];
+  const genres=(get('genres')||'pop,rock').split(',').map(x=>x.trim()).filter(Boolean);
+  const queries=[vibe,...mix(genres).slice(0,3).map(g=>`genre:"${g}"`)];
+  if(city)queries.push(city);
+  if(match)queries.push('football anthem');
+  const found=await Promise.all(queries.map(q=>api('/search?'+new URLSearchParams({q,type:'track',limit:10,offset:Math.floor(Math.random()*4)*10}),access)));
+  const top=await api('/me/top/tracks?limit=50&time_range=medium_term',access);
+  const fresh=found.flatMap(f=>mix(f.tracks?.items||[]).slice(0,5));
+  const uris=mix([...new Set([...mix(top.items||[]).slice(0,12),...fresh].map(t=>t.uri))]);
+  if(!uris.length)throw Error('Hittade inga låtar. Kontrollera genrerna.');
+  const name='Bilradio auto '+new Date().toLocaleString('sv-SE',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+  const id=(await api('/me/playlists',access,'POST',{name,public:false})).id;
+  await api(`/playlists/${id}/items`,access,'PUT',{uris});
+  return id;
 }
 
 $('go').onclick=async()=>{
-  speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); // låser upp rösten på iPhone
+  speechSynthesis.speak(new SpeechSynthesisUtterance(' '));
+  $('go').disabled=true;
   try{
     say('Ställer in stationen…');
-    const [access,w]=await Promise.all([token({grant_type:'refresh_token',refresh_token:get('refresh')}),weather()]);
+    const access=await token({grant_type:'refresh_token',refresh_token:get('refresh')});
+    const [{w,city,spot},match]=await Promise.all([around(),football()]);
     const h=new Date().getHours();
-    const wet=w&&w.weather_code>=51;
-    const mood=wet?'regn':h<5||h>=22?'natt':h<10?'morgon':h<17?'dag':'kvall';
-    const id=(get(mood).match(/playlist[\/:]([A-Za-z0-9]+)/)||[])[1];
-    if(!id)throw Error('Lägg in en spellista för '+(mood==='kvall'?'kväll':mood)+' under Inställningar.');
+    const mood=w&&w.weather_code>=51?'regn':h<5||h>=22?'natt':h<10?'morgon':h<17?'dag':'kvall';
+    const id=await build(access,mood,city,match);
     const hello={morgon:'God morgon',dag:'Hej hej',kvall:'God kväll',natt:'Sent ute i natt',regn:'Vindrutetorkarna på'}[mood];
-    const temp=w?` Det är ${Math.round(w.temperature_2m)} grader ute.`:'';
-    const line=`${hello}! Du lyssnar på Bilradion.${temp} Nu kör vi.`;
+    let line=`${hello}${city?', '+city:''}! Du lyssnar på Bilradion.`;
+    if(w)line+=` Det är ${Math.round(w.temperature_2m)} grader ute.`;
+    if(match){const [a,b]=match.competitions[0].competitors;line+=` I dag möts ${a.team.displayName} och ${b.team.displayName}.`}
+    if(spot)line+=` Inte långt härifrån finns ${spot}.`;
     say(line);await speak(line);
-    const d=(await (await spotify('/devices',access)).json()).devices||[];
+    const d=(await api('/me/player/devices',access)).devices||[];
     const dev=d.find(x=>x.is_active)||d.find(x=>x.type==='Smartphone');
     if(!dev)throw Error('Öppna Spotify, spela en sekund, gå tillbaka hit och tryck på start.');
-    const r=await spotify('/play?device_id='+dev.id,access,{method:'PUT',body:JSON.stringify({context_uri:'spotify:playlist:'+id})});
-    if(!r.ok)throw Error('Spotify kunde inte starta (fel '+r.status+'). Kontrollera Premium och spellistan.');
-    await spotify('/shuffle?state=true&device_id='+dev.id,access,{method:'PUT'});
+    await api('/me/player/play?device_id='+dev.id,access,'PUT',{context_uri:'spotify:playlist:'+id});
   }catch(e){say(e.message)}
+  $('go').disabled=false;
 };
 </script>
 </body>
