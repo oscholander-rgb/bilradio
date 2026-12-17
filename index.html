@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Bilradion</title>
+<style>
+:root{color-scheme:dark;--bg:#14233b;--fg:#fff3d6;--hot:#ff5da2;--sun:#ffc43d}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.5 system-ui,sans-serif;padding:calc(20px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom));max-width:460px;margin-inline:auto}
+h1{font:italic 900 52px/1 "Arial Narrow",system-ui;color:var(--hot);margin:0 0 4px}
+button{font:inherit;font-weight:700;border:0;border-radius:99px;padding:12px 20px;background:var(--fg);color:var(--bg)}
+#go{display:block;width:220px;height:220px;margin:28px auto;font-size:30px;background:var(--sun)}
+input{box-sizing:border-box;width:100%;font:inherit;padding:10px;margin:4px 0 12px;border-radius:8px;border:1px solid var(--fg);background:transparent;color:inherit}
+#status{min-height:3em}
+</style>
+</head>
+<body>
+<h1>Bilradion</h1>
+<p id="status">Parkera, tryck på start och kör.</p>
+<button id="go">Starta</button>
+<details id="setup">
+<summary>Inställningar</summary>
+<label>Spotify Client ID<input id="cid"></label>
+<p>Klistra in spellistlänkar från Spotify.</p>
+<label>Morgon<input id="morgon"></label>
+<label>Dag<input id="dag"></label>
+<label>Kväll<input id="kvall"></label>
+<label>Natt<input id="natt"></label>
+<label>Regn och snö<input id="regn"></label>
+<button id="login">Logga in på Spotify</button>
+</details>
+<script>
+const $=id=>document.getElementById(id), say=t=>$('status').textContent=t;
+const redirect=location.origin+location.pathname;
+const get=k=>localStorage.getItem('radio_'+k)||'', set=(k,v)=>localStorage.setItem('radio_'+k,v);
+for(const k of ['cid','morgon','dag','kvall','natt','regn']){$(k).value=get(k);$(k).oninput=e=>set(k,e.target.value.trim())}
+if(!get('refresh'))$('setup').open=true;
+
+async function token(body){
+  const r=await fetch('https://accounts.spotify.com/api/token',{method:'POST',body:new URLSearchParams({client_id:get('cid'),...body})});
+  const j=await r.json();
+  if(!r.ok)throw Error('Logga in på Spotify igen under Inställningar.');
+  if(j.refresh_token)set('refresh',j.refresh_token);
+  return j.access_token;
+}
+$('login').onclick=async()=>{
+  const v=[...crypto.getRandomValues(new Uint8Array(48))].map(b=>b.toString(16).padStart(2,'0')).join('');
+  const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v));
+  const c=btoa(String.fromCharCode(...new Uint8Array(h))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
+  set('verifier',v);
+  location.href='https://accounts.spotify.com/authorize?'+new URLSearchParams({client_id:get('cid'),response_type:'code',redirect_uri:redirect,code_challenge_method:'S256',code_challenge:c,scope:'user-modify-playback-state user-read-playback-state'});
+};
+const code=new URLSearchParams(location.search).get('code');
+if(code)token({grant_type:'authorization_code',code,redirect_uri:redirect,code_verifier:get('verifier')})
+  .then(()=>{history.replaceState(null,'',redirect);$('setup').open=false;say('Inloggad. Tryck på start.')}).catch(e=>say(e.message));
+
+async function weather(){
+  try{
+    const p=await new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(ok,no,{timeout:8000}));
+    const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.coords.latitude}&longitude=${p.coords.longitude}&current=temperature_2m,weather_code`);
+    return (await r.json()).current;
+  }catch{return null}
+}
+const speak=text=>new Promise(done=>{
+  const u=new SpeechSynthesisUtterance(text);u.lang='sv-SE';u.onend=u.onerror=done;
+  speechSynthesis.speak(u);setTimeout(done,15000);
+});
+async function spotify(path,access,options={}){
+  return fetch('https://api.spotify.com/v1/me/player'+path,{...options,headers:{Authorization:'Bearer '+access}});
+}
+
+$('go').onclick=async()=>{
+  speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); // låser upp rösten på iPhone
+  try{
+    say('Ställer in stationen…');
+    const [access,w]=await Promise.all([token({grant_type:'refresh_token',refresh_token:get('refresh')}),weather()]);
+    const h=new Date().getHours();
+    const wet=w&&w.weather_code>=51;
+    const mood=wet?'regn':h<5||h>=22?'natt':h<10?'morgon':h<17?'dag':'kvall';
+    const id=(get(mood).match(/playlist[\/:]([A-Za-z0-9]+)/)||[])[1];
+    if(!id)throw Error('Lägg in en spellista för '+(mood==='kvall'?'kväll':mood)+' under Inställningar.');
+    const hello={morgon:'God morgon',dag:'Hej hej',kvall:'God kväll',natt:'Sent ute i natt',regn:'Vindrutetorkarna på'}[mood];
+    const temp=w?` Det är ${Math.round(w.temperature_2m)} grader ute.`:'';
+    const line=`${hello}! Du lyssnar på Bilradion.${temp} Nu kör vi.`;
+    say(line);await speak(line);
+    const d=(await (await spotify('/devices',access)).json()).devices||[];
+    const dev=d.find(x=>x.is_active)||d.find(x=>x.type==='Smartphone');
+    if(!dev)throw Error('Öppna Spotify, spela en sekund, gå tillbaka hit och tryck på start.');
+    const r=await spotify('/play?device_id='+dev.id,access,{method:'PUT',body:JSON.stringify({context_uri:'spotify:playlist:'+id})});
+    if(!r.ok)throw Error('Spotify kunde inte starta (fel '+r.status+'). Kontrollera Premium och spellistan.');
+    await spotify('/shuffle?state=true&device_id='+dev.id,access,{method:'PUT'});
+  }catch(e){say(e.message)}
+};
+</script>
+</body>
+</html>
