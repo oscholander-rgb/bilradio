@@ -102,8 +102,8 @@ async function aiVoice(text){
 async function prepare(parts){
   const audio=await aiVoice(parts.map(p=>p[0]).join(' <long pause> '));
   return async()=>{
-    if(audio){
-      await ctx.resume();
+    if(audio)await Promise.race([ctx.resume(),wait(1000)]);
+    if(audio&&ctx.state==='running'){
       const src=ctx.createBufferSource();src.buffer=audio;src.connect(ctx.destination);
       await new Promise(done=>{src.onended=done;src.start();setTimeout(done,audio.duration*1000+2000)});
     }else for(const [text,lang,pitch,rate,pause] of parts){await speak(text,lang,pitch,rate);if(pause)await wait(pause)}
@@ -217,7 +217,9 @@ document.addEventListener('visibilitychange',async()=>{if(timer&&document.visibi
 $('go').onclick=async()=>{
   clearInterval(timer);
   speechSynthesis.speak(new SpeechSynthesisUtterance(' '));
+  if(navigator.audioSession)navigator.audioSession.type='playback'; // hörs även i ljudlöst läge
   ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();ctx.resume();
+  const blip=ctx.createBufferSource();blip.buffer=ctx.createBuffer(1,1,22050);blip.connect(ctx.destination);blip.start(); // låser upp ljudet
   $('go').disabled=true;
   try{
     say('Ställer in stationen…');
