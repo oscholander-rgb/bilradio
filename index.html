@@ -78,8 +78,8 @@ const SAY={'⚡ Pepp':'Energin är på topp, så nu drar vi upp tempot.','😌 L
 for(const m in MOODS)$('moods').insertAdjacentHTML('beforeend',`<label><input type="checkbox" value="${m}">${m}</label>`);
 const pick=a=>a[Math.floor(Math.random()*a.length)];
 const mix=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
-const speak=(text,lang='sv-SE')=>new Promise(done=>{
-  const u=new SpeechSynthesisUtterance(text);u.lang=lang;u.onend=u.onerror=done;
+const speak=(text,lang='sv-SE',pitch=1,rate=1)=>new Promise(done=>{
+  const u=new SpeechSynthesisUtterance(text);u.lang=lang;u.pitch=pitch;u.rate=rate;u.onend=u.onerror=done;
   speechSynthesis.speak(u);setTimeout(done,25000);
 });
 async function api(path,access,method='GET',body){
@@ -122,7 +122,7 @@ async function build(access,daytime,w,city,match){
     themed('track:"Just idag är jag stark" artist:Kenta',/just idag/i,1),
     themed('Brommapojkarna',/brommapojk/i,3));
   const special=(await Promise.all(extra)).flat();
-  const uris=mix([...new Set([...fresh,...special].map(t=>t.uri))]);
+  const uris=mix([...new Set([...special,...mix(fresh)].map(t=>t.uri))].slice(0,40));
   if(!uris.length)throw Error('Hittade inga nya låtar. Tryck på Starta igen.');
   const name='Bilradio auto '+new Date().toLocaleString('sv-SE',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
   const id=(await api('/me/playlists',access,'POST',{name,public:false})).id;
@@ -130,7 +130,69 @@ async function build(access,daytime,w,city,match){
   return id;
 }
 
+const JOKES=[
+['Vad sa den ena väggen till den andra?','Vi ses i hörnet!'],
+['Vad kallar man en bumerang som inte kommer tillbaka?','En pinne.'],
+['Vad sa nollan till åttan?','Snyggt skärp!'],
+['Varför kan inte cykeln stå av sig själv?','Den är tvåtrött.'],
+['Jag läser en bok om antigravitation.','Den är omöjlig att lägga ifrån sig.'],
+['Vad får man om man korsar en snögubbe med en vampyr?','Frostbett!'],
+['Varför gick inte skelettet på festen?','Han hade ingen kropp att gå med.'],
+['Två tomater går över gatan och en blir överkörd. Vad säger den andra?','Kom nu, ketchup!']];
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+let timer,lock;
+const told=new Set();
+async function fact(){
+  let p;
+  try{p=(await new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(ok,no,{timeout:6000,maximumAge:30000}))).coords}catch{return null}
+  const r=await json('https://sv.wikipedia.org/w/api.php?'+new URLSearchParams({action:'query',generator:'geosearch',ggscoord:p.latitude+'|'+p.longitude,ggsradius:5000,ggslimit:20,prop:'extracts',exintro:1,explaintext:1,exsentences:2,exlimit:20,format:'json',origin:'*'}));
+  const places=Object.values(r?.query?.pages||{}).filter(x=>x.extract&&!told.has(x.pageid));
+  if(!places.length)return null;
+  const x=pick(places);told.add(x.pageid);
+  return `Visste du det här om ${x.title}? ${x.extract}`;
+}
+async function startDJ(moods,city){
+  clearInterval(timer);
+  try{lock=await navigator.wakeLock.request('screen')}catch{}
+  let last,count=0,busy=false,access,born=0;
+  timer=setInterval(async()=>{
+    if(busy||document.visibilityState!=='visible')return;
+    busy=true;
+    try{
+      if(Date.now()-born>3e6){access=await token({grant_type:'refresh_token',refresh_token:get('refresh')});born=Date.now()}
+      const now=await api('/me/player',access);
+      const t=now.item;
+      if(now.is_playing&&t&&t.id!==last){
+        if(last)count++;
+        last=t.id;
+        if(count&&count%3===0){
+          await api('/me/player/pause',access,'PUT');
+          const clock=new Date().toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'});
+          const info=Math.random()<.5?await fact():null;
+          const [setup,punch]=pick(JOKES);
+          const next=`Nu kommer ${t.name} med ${t.artists[0].name}. Klockan är ${clock}.`;
+          if(info){
+            say(info+' (Fakta: Wikipedia)');await speak(info,'sv-SE',1.1,1);
+          }else{
+            say(setup+' … '+punch);
+            await speak('Dags för ett pappaskämt!','sv-SE',1.2,1.05);await wait(600);
+            await speak(setup,'sv-SE',1.1,.95);await wait(1800);
+            await speak(punch,'sv-SE',1.3,.9);await wait(900);
+          }
+          await wait(400);await speak(next,'sv-SE',1.05,1.05);
+          await speak("Let's go, slay queens!",'en-US',1.2,1);
+          try{await api('/me/player/seek?position_ms=0',access,'PUT')}
+          finally{await api('/me/player/play',access,'PUT')}
+        }
+      }
+    }catch(e){say(e.message)}
+    busy=false;
+  },5000);
+}
+document.addEventListener('visibilitychange',async()=>{if(timer&&document.visibilityState==='visible')try{lock=await navigator.wakeLock.request('screen')}catch{}});
+
 $('go').onclick=async()=>{
+  clearInterval(timer);
   speechSynthesis.speak(new SpeechSynthesisUtterance(' '));
   $('go').disabled=true;
   try{
@@ -154,6 +216,7 @@ $('go').onclick=async()=>{
     const dev=d.find(x=>x.is_active)||d.find(x=>x.type==='Smartphone');
     if(!dev)throw Error('Öppna Spotify, spela en sekund, gå tillbaka hit och tryck på start.');
     await api('/me/player/play?device_id='+dev.id,access,'PUT',{context_uri:'spotify:playlist:'+id});
+    startDJ(moods,city);
   }catch(e){say(e.message)}
   $('go').disabled=false;
 };
