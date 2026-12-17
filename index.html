@@ -68,13 +68,12 @@ async function around(){
   return {w:w?.current,city:g?.city||g?.locality,spot:pick(spots)?.title};
 }
 async function football(){
-  const lists=await Promise.all(['swe.1','uefa.champions','eng.1'].map(l=>json(`https://site.api.espn.com/apis/site/v2/sports/soccer/${l}/scoreboard`)));
+  const lists=await Promise.all(['swe.1','swe.2'].map(l=>json(`https://site.api.espn.com/apis/site/v2/sports/soccer/${l}/scoreboard`)));
   const today=new Date().toDateString();
   const games=lists.flatMap(x=>x?.events||[]).filter(e=>new Date(e.date).toDateString()===today);
-  const local=games.find(e=>/AIK|Djurg|Hammarby/i.test(e.name));
-  return local||games[0];
+  return games.find(e=>/Hammarby|Brommapojk/i.test(e.name));
 }
-const MOODS={'⚡ Pepp':['dance pop','power pop'],'😌 Lugn':['chill','acoustic'],'🎉 Fest':['house','eurodance'],'🌧️ Deppig':['sad','singer-songwriter'],'📼 Nostalgi':['80s','90s'],'🎸 Ös':['hard rock','punk'],'❤️ Kär':['r&b','soul'],'😤 Arg':['metal','drill'],'🧘 Fokus':['ambient','lo-fi'],'☀️ Sommar':['reggae','tropical house'],'🕺 Dans':['disco','funk'],'😎 Kaxig':['hip hop','trap'],'🥱 Trött':['indie pop','bossa nova'],'⚽ Matchdag':['stadium rock','big room']};
+const MOODS={'⚡ Pepp':['dance pop','power pop'],'😌 Lugn':['chill','acoustic'],'🎉 Fest':['house','eurodance'],'🌧️ Deppig':['sad','singer-songwriter'],'📼 Nostalgi':['80s','90s'],'🎸 Ös':['hard rock','punk'],'❤️ Kär':['r&b','soul'],'😤 Arg':['metal','drill'],'🧘 Fokus':['ambient','lo-fi'],'☀️ Sommar':['reggae','tropical house'],'🕺 Dans':['disco','funk'],'😎 Kaxig':['hip hop','trap'],'🥱 Trött':['indie pop','bossa nova'],'⚽ Matchdag':[]};
 const SAY={'⚡ Pepp':'Energin är på topp, så nu drar vi upp tempot.','😌 Lugn':'Axlarna ner. Vi tar det mjukt en stund.','🎉 Fest':'Festen börjar redan i bilen.','🌧️ Deppig':'Lite tung dag? Jag håller dig sällskap.','📼 Nostalgi':'Vi spolar tillbaka bandet till förr.','🎸 Ös':'Håll i ratten, nu blir det ös.','❤️ Kär':'Någon är visst kär. Här kommer mys.','😤 Arg':'Ut med ilskan, men lugn med gasen.','🧘 Fokus':'Fokusläge. Jag pratar inte mer än så här.','☀️ Sommar':'Vi låtsas att det är juli.','🕺 Dans':'Axeldans är tillåtet vid rött ljus.','😎 Kaxig':'Du äger vägen i dag, åtminstone i ditt huvud.','🥱 Trött':'Sakta men säkert vaknar vi till.','⚽ Matchdag':'Det är matchdag i hjärtat.'};
 for(const m in MOODS)$('moods').insertAdjacentHTML('beforeend',`<label><input type="checkbox" value="${m}">${m}</label>`);
 const pick=a=>a[Math.floor(Math.random()*a.length)];
@@ -94,7 +93,7 @@ async function api(path,access,method='GET',body){
   const t=await r.text();
   try{return t?JSON.parse(t):{}}catch{return {}}
 }
-async function build(access,daytime){
+async function build(access,daytime,w,city,match){
   const ranges=['short_term','medium_term','long_term'];
   const [tracks,artists]=await Promise.all([
     Promise.all(ranges.map(r=>api('/me/top/tracks?limit=50&time_range='+r,access))),
@@ -111,7 +110,23 @@ async function build(access,daytime){
   const search=q=>api('/search?'+new URLSearchParams({q,type:'track',limit:10,offset:Math.floor(Math.random()*5)*10}),access);
   const found=await Promise.all(queries.map(search));
   const fresh=found.flatMap(f=>mix((f.tracks?.items||[]).filter(t=>!known.has(t.id))).slice(0,chosen.length?5:7));
-  const uris=mix([...new Set(fresh.map(t=>t.uri))]);
+  // bara träffar där ordet faktiskt finns i titel, artist eller album
+  const themed=async(q,re,n)=>mix(((await api('/search?'+new URLSearchParams({q,type:'track',limit:10}),access)).tracks?.items||[])
+    .filter(t=>re.test([t.name,t.album?.name,...t.artists.map(a=>a.name)].join(' ')))).slice(0,n);
+  const extra=[];
+  const c=w?.weather_code;
+  if(w){
+    const word=(c>=71&&c<=77)||c===85||c===86?'snö':c>=51?'regn':c<=1?'sol':w.temperature_2m<5?'vinter':'moln';
+    extra.push(themed(word,new RegExp(word,'i'),3));
+  }
+  if(city)extra.push(themed(city,new RegExp(city.replace(/[^\p{L} -]/gu,''),'i'),2));
+  if(city!=='Stockholm'&&city)extra.push(themed('Stockholm',/stockholm/i,1));
+  if(match||document.querySelector('#moods input[value="⚽ Matchdag"]').checked)extra.push(
+    themed('Hammarby',/hammarby|bajen/i,3),themed('Bajen',/hammarby|bajen/i,2),
+    themed('track:"Just idag är jag stark" artist:Kenta',/just idag/i,1),
+    themed('Brommapojkarna',/brommapojk/i,3));
+  const special=(await Promise.all(extra)).flat();
+  const uris=mix([...new Set([...fresh,...special].map(t=>t.uri))]);
   if(!uris.length)throw Error('Hittade inga nya låtar. Tryck på Starta igen.');
   const name='Bilradio auto '+new Date().toLocaleString('sv-SE',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
   const id=(await api('/me/playlists',access,'POST',{name,public:false})).id;
@@ -128,7 +143,7 @@ $('go').onclick=async()=>{
     const [{w,city,spot},match]=await Promise.all([around(),football()]);
     const h=new Date().getHours();
     const mood=w&&w.weather_code>=51?'regn':h<5||h>=22?'natt':h<10?'morgon':h<17?'dag':'kvall';
-    const id=await build(access,mood);
+    const id=await build(access,mood,w,city,match);
     const hello={morgon:'God morgon',dag:'Hej hej',kvall:'God kväll',natt:'Sent ute i natt',regn:'Vindrutetorkarna på'}[mood];
     const moods=[...document.querySelectorAll('#moods input:checked')].map(i=>i.value);
     let line=`${hello}${city?', '+city:''}! ${pick(['Bilradion är i luften.','Här är din egen station.','Välkommen ombord.'])}`;
