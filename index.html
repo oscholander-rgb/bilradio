@@ -99,6 +99,22 @@ async function aiVoice(text){
   }catch(e){say('AI-rösten svarade inte ('+e.message+'). Telefonens röst används.');return null}
 }
 // parts: [text, språk, tonhöjd, tempo, paus efter i ms]
+// letar upp spelaren på nytt och försöker igen om den tappats
+async function playOn(access,body){
+  for(let i=0;i<3;i++){
+    try{
+      const d=(await api('/me/player/devices',access)).devices||[];
+      const dev=d.find(x=>x.is_active)||d.find(x=>x.type==='Smartphone');
+      if(dev){
+        if(!dev.is_active){await api('/me/player',access,'PUT',{device_ids:[dev.id]});await wait(1000)}
+        await api('/me/player/play?device_id='+dev.id,access,'PUT',body);
+        return true;
+      }
+    }catch(e){if(!/404|50\d/.test(e.message))throw e}
+    await wait(1500);
+  }
+  return false;
+}
 async function prepare(parts){
   const audio=await aiVoice(parts.map(p=>p[0]).join(' <long pause> '));
   return async()=>{
@@ -205,7 +221,7 @@ async function startDJ(moods,city){
           await api('/me/player/pause',access,'PUT');
           await play();
           try{await api('/me/player/seek?position_ms=0',access,'PUT')}
-          finally{await api('/me/player/play',access,'PUT')}
+          finally{await playOn(access)}
         }
       }
     }catch(e){say(e.message)}
@@ -241,7 +257,10 @@ $('go').onclick=async()=>{
     line+=` Klockan är ${new Date().toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'})}.`;
     say(line+" Let's go, slay queens!");
     await(await prepare([[line,'sv-SE',1,1,0],["Let's go, slay queens!",'en-US',1,1,0]]))();
-    await api('/me/player/play?device_id='+dev.id,access,'PUT',{context_uri:'spotify:playlist:'+id});
+    if(navigator.audioSession)navigator.audioSession.type='auto';
+    if(!await playOn(access,{context_uri:'spotify:playlist:'+id})){
+      $('status').innerHTML=`<a style="color:var(--sun)" href="https://open.spotify.com/playlist/${id}">Tryck här för att spela listan i Spotify</a>`;
+    }
     startDJ(moods,city);
   }catch(e){say(e.message)}
   $('go').disabled=false;
