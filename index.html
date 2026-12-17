@@ -138,7 +138,7 @@ $('go').onclick=async()=>{
     if(spot)line+=` Inte långt härifrån finns ${spot}.`;
     line+=` Klockan är ${new Date().toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'})}.`;
     say(line+" Let's go, slay queens!");
-    await speak(line);await speak("Let's go, slay queens!",'en-US');
+    await speak(line+" Let's go, slay queens!");
     const d=(await api('/me/player/devices',access)).devices||[];
     const dev=d.find(x=>x.is_active)||d.find(x=>x.type==='Smartphone');
     if(!dev)throw Error('Öppna Spotify, spela en sekund, gå tillbaka hit och tryck på start.');
