@@ -12,17 +12,25 @@ h1{font:italic 900 52px/1 "Arial Narrow",system-ui;color:var(--hot);margin:0 0 4
 button{font:inherit;font-weight:700;border:0;border-radius:99px;padding:12px 20px;background:var(--fg);color:var(--bg)}
 #go{display:block;width:220px;height:220px;margin:28px auto;font-size:30px;background:var(--sun)}
 input{box-sizing:border-box;width:100%;font:inherit;padding:10px;margin:4px 0 12px;border-radius:8px;border:1px solid var(--fg);background:transparent;color:inherit}
-#moods{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
-#moods label{border:2px solid var(--hot);border-radius:99px;padding:8px 14px}
-#moods label:has(:checked){background:var(--hot);color:var(--bg)}
-#moods input{width:auto;margin:0 6px 0 0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.chips label{border:2px solid var(--hot);border-radius:99px;padding:8px 14px}
+.chips label:has(:checked){background:var(--hot);color:var(--bg)}
+.chips input{width:auto;margin:0 6px 0 0}
 #status{min-height:3em}
 </style>
 </head>
 <body>
 <h1>Bilradion</h1>
 <p id="status">Parkera, tryck på start och kör.</p>
-<div id="moods"></div>
+<div id="moods" class="chips"></div>
+<details id="filters"><summary>Filter</summary>
+<label>Lägsta BPM<input id="bpmMin" type="number" inputmode="numeric"></label>
+<label>Högsta BPM<input id="bpmMax" type="number" inputmode="numeric"></label>
+<div id="sound" class="chips"></div><p>Genre</p><div id="genre" class="chips"></div>
+<p>Språk och land</p><div id="lang" class="chips"></div><p>Årtionde</p><div id="era" class="chips"></div>
+<p>Övrigt</p><div id="more" class="chips"></div>
+<label>Eget sökord<input id="free" placeholder="t.ex. saxofon"></label>
+</details>
 <button id="go">Starta</button>
 <details id="setup">
 <summary>Inställningar</summary>
@@ -127,47 +135,96 @@ async function prepare(parts){
 }
 async function api(path,access,method='GET',body,tries=0){
   const r=await fetch('https://api.spotify.com/v1'+path,{method,headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});
-  if(r.status>=500&&method!=='POST'&&tries<3){await wait(1500*(tries+1));return api(path,access,method,body,tries+1)}
+  if((r.status>=500||r.status===429)&&method!=='POST'&&tries<3){await wait(1500*(tries+1));return api(path,access,method,body,tries+1)}
   if(r.status===403)throw Error('Spotify nekade. Tryck på Logga in på Spotify igen.');
   if(!r.ok)throw Error('Spotify-fel '+r.status+'. Försök igen.');
   const t=await r.text();
   try{return t?JSON.parse(t):{}}catch{return {}}
 }
-async function build(access,daytime,w,city,match){
-  const ranges=['short_term','medium_term','long_term'];
-  const [tracks,artists]=await Promise.all([
-    Promise.all(ranges.map(r=>api('/me/top/tracks?limit=50&time_range='+r,access))),
-    api('/me/top/artists?limit=30&time_range=medium_term',access)]);
-  const known=new Set(tracks.flatMap(t=>t.items||[]).map(t=>t.id));
-  const mine=mix([...new Set((artists.items||[]).flatMap(a=>a.genres||[]))]);
-  const taste=mine.length?mine:mix((artists.items||[]).map(a=>a.name));
-  const field=mine.length?'genre':'artist';
-  const chosen=[...document.querySelectorAll('#moods input:checked')].flatMap(i=>MOODS[i.value]);
-  const vibe={morgon:'morning',dag:'feel good',kvall:'evening',natt:'night',regn:'rain'}[daytime];
-  const queries=taste.slice(0,4).map(t=>`${field}:"${t}"`);
-  if(chosen.length)for(const g of mix(chosen).slice(0,4))queries.push(g.endsWith('0s')?`year:${g==='80s'?'1980-1989':'1990-1999'} ${queries[0]||''}`:`genre:"${g}"`);
-  else queries.push(vibe);
-  const search=q=>api('/search?'+new URLSearchParams({q,type:'track',limit:10,offset:Math.floor(Math.random()*5)*10}),access);
-  const found=await Promise.all(queries.map(search));
-  const fresh=found.flatMap(f=>mix((f.tracks?.items||[]).filter(t=>!known.has(t.id))).slice(0,chosen.length?5:7));
-  // bara träffar där ordet faktiskt finns i titel, artist eller album
-  const themed=async(q,re,n)=>mix(((await api('/search?'+new URLSearchParams({q,type:'track',limit:10}),access)).tracks?.items||[])
-    .filter(t=>re.test([t.name,t.album?.name,...t.artists.map(a=>a.name)].join(' ')))).slice(0,n);
-  const extra=[];
-  const c=w?.weather_code;
-  if(w){
-    const word=(c>=71&&c<=77)||c===85||c===86?'snö':c>=51?'regn':c<=1?'sol':w.temperature_2m<5?'vinter':'moln';
-    extra.push(themed(word,new RegExp(word,'i'),3));
+const SOUND={'Akustiskt':f=>f.acousticness>.6,'Elektriskt':f=>f.acousticness<.2,'Instrumentalt':f=>f.instrumentalness>.5,'Med sång':f=>f.instrumentalness<.3,
+  'Hög energi':f=>f.energy>.7,'Låg energi':f=>f.energy<.45,'Dansant':f=>f.danceability>.65,'Glad':f=>f.valence>.6,'Vemodig':f=>f.valence<.35,'Live':f=>f.liveness>.6,'Mycket text':f=>f.speechiness>.2};
+const GROUPS={
+  genre:{'Pop':'pop','Rock':'rock','Gitarrtungt':'blues rock','Metal':'metal','Hip hop':'hip hop','R&B':'r&b','House':'house','Techno':'techno','Indie':'indie','Jazz':'jazz','Blues':'blues','Country':'country','Folk':'folk','Klassiskt':'classical','Reggae':'reggae','Punk':'punk','Soul':'soul','Funk':'funk'},
+  lang:{'Svenskt':'swedish pop','Spanskt':'latin pop','Franskt':'french pop','Tyskt':'german pop','Italienskt':'italian pop','Koreanskt':'k-pop','Japanskt':'j-pop','Arabiskt':'arab pop','Afrikanskt':'afrobeats','Brasilianskt':'mpb'},
+  era:{'60-tal':'1960-1969','70-tal':'1970-1979','80-tal':'1980-1989','90-tal':'1990-1999','00-tal':'2000-2009','10-tal':'2010-2019','20-tal':'2020-2026'},
+  more:{'Covers':'cover','Akustiska versioner':'acoustic version','Remixer':'remix'}};
+const chips=(box,names)=>names.forEach(n=>$(box).insertAdjacentHTML('beforeend',`<label><input type="checkbox" value="${n}">${n}</label>`));
+chips('sound',Object.keys(SOUND));for(const g in GROUPS)chips(g,Object.keys(GROUPS[g]));
+const checked=box=>[...$(box).querySelectorAll('input:checked')].map(i=>i.value);
+let note='';
+
+// hämtar ljudvärden för upp till 40 låtar åt gången
+async function features(tracks){
+  const out=new Map();
+  for(let i=0;i<tracks.length;i+=40){
+    const r=await json('https://api.reccobeats.com/v1/audio-features?ids='+tracks.slice(i,i+40).map(t=>t.id).join(','));
+    for(const f of r?.content||[])out.set((f.href||'').split('/').pop(),f);
   }
-  if(city)extra.push(themed(city,new RegExp(city.replace(/[^\p{L} -]/gu,''),'i'),2));
-  if(city!=='Stockholm'&&city)extra.push(themed('Stockholm',/stockholm/i,1));
-  if(match||document.querySelector('#moods input[value="⚽ Matchdag"]').checked)extra.push(
-    themed('Hammarby',/hammarby|bajen/i,3),themed('Bajen',/hammarby|bajen/i,2),
-    themed('track:"Just idag är jag stark" artist:Kenta',/just idag/i,1),
-    themed('Brommapojkarna',/brommapojk/i,3));
-  const special=(await Promise.all(extra)).flat();
-  const uris=mix([...new Set([...special,...mix(fresh)].map(t=>t.uri))].slice(0,40));
-  if(!uris.length)throw Error('Hittade inga nya låtar. Tryck på Starta igen.');
+  return out;
+}
+
+async function build(access,daytime,w,city,match){
+  note='';
+  const ranges=['short_term','medium_term','long_term'];
+  const top=kind=>Promise.all(ranges.map(r=>api(`/me/top/${kind}?limit=50&time_range=${r}`,access))).then(x=>x.flatMap(y=>y.items||[]));
+  const [tracks,artists]=await Promise.all([top('tracks'),top('artists')]);
+  const heard=new Set(tracks.map(t=>t.id));
+  const known=new Set(artists.map(a=>a.id));
+
+  const pickedSound=checked('sound').map(n=>SOUND[n]);
+  const min=+$('bpmMin').value||0,max=+$('bpmMax').value||999;
+  const measured=pickedSound.length>0||min>0||max<999;
+  const val=g=>checked(g).map(n=>GROUPS[g][n]);
+  const styles=[...val('genre'),...val('lang')],years=val('era'),more=val('more'),free=$('free').value.trim();
+  const moods=[...document.querySelectorAll('#moods input:checked')].flatMap(i=>MOODS[i.value]).filter(g=>!g.endsWith('0s'));
+  const mine=mix([...new Set(artists.flatMap(a=>a.genres||[]))]);
+  const taste=mine.length?mine.slice(0,6):mix(artists.map(a=>a.name)).slice(0,6).map(n=>n);
+  let base=styles.length?styles.map(g=>`genre:"${g}"`)
+    :[...mix(moods).slice(0,6),...taste.slice(0,4)].map(g=>mine.length||moods.includes(g)?`genre:"${g}"`:g);
+  if(!base.length)base=['genre:"pop"','genre:"rock"'];
+
+  const queries=Array.from({length:16},(_,i)=>[base[i%base.length],free,more.length?more[i%more.length]:'',years.length?'year:'+years[i%years.length]:''].filter(Boolean).join(' '));
+  const found=new Map();
+  for(let i=0;i<queries.length;i+=4){
+    const res=await Promise.all(queries.slice(i,i+4).map(q=>api('/search?'+new URLSearchParams({q,type:'track',limit:10,offset:Math.floor(Math.random()*20)*10}),access)));
+    for(const t of res.flatMap(r=>r.tracks?.items||[]))found.set(t.id,t);
+  }
+  const text=t=>[t.name,t.album?.name].join(' ').toLowerCase();
+  const fits=t=>!more.length||more.some(m=>text(t).includes(m.split(' ')[0]));
+  let fresh=mix([...found.values()].filter(t=>!heard.has(t.id)&&!t.artists.some(a=>known.has(a.id))&&fits(t)));
+  // högst 6 bekanta låtar, och bara om inga stil- eller sökfilter är valda
+  let old=styles.length||years.length||more.length||free?[]:mix([...tracks]).slice(0,40);
+
+  if(measured){
+    const data=await features([...fresh,...old]);
+    if(!data.size)throw Error('Ljudfiltren svarar inte just nu. Ta bort BPM och ljudval och försök igen.');
+    const ok=t=>{const f=data.get(t.id);return f&&f.tempo>=min&&f.tempo<=max&&pickedSound.every(test=>test(f))};
+    fresh=fresh.filter(ok);old=old.filter(ok);
+  }
+  const perArtist={};
+  fresh=fresh.filter(t=>(perArtist[t.artists[0].id]=(perArtist[t.artists[0].id]||0)+1)<=2);
+
+  const special=[];
+  if(match||document.querySelector('#moods input[value="⚽ Matchdag"]').checked){
+    for(const [q,re,n] of [['Hammarby',/hammarby|bajen/i,3],['track:"Just idag är jag stark" artist:Kenta',/just idag/i,1],['Brommapojkarna',/brommapojk/i,2]]){
+      const r=await api('/search?'+new URLSearchParams({q,type:'track',limit:10}),access);
+      special.push(...(r.tracks?.items||[]).filter(t=>re.test([t.name,t.album?.name,...t.artists.map(a=>a.name)].join(' '))).slice(0,n));
+    }
+  }
+  // väder- och platslåtar bara när inga filter är valda
+  if(!(styles.length||years.length||more.length||free||measured)){
+    const c=w?.weather_code;
+    const words=[w&&((c>=71&&c<=77)||c===85||c===86?'snö':c>=51?'regn':c<=1?'sol':w.temperature_2m<5?'vinter':'moln'),city].filter(Boolean);
+    for(const word of words){
+      const r=await api('/search?'+new URLSearchParams({q:word,type:'track',limit:10}),access);
+      special.push(...(r.tracks?.items||[]).filter(t=>!heard.has(t.id)&&[t.name,t.album?.name].join(' ').toLowerCase().includes(word.toLowerCase())).slice(0,2));
+    }
+  }
+  const familiar=old.slice(0,6);
+  const chosen=[...special,...familiar,...fresh].slice(0,40);
+  const uris=mix([...new Set(chosen.map(t=>t.uri))]);
+  if(!uris.length)throw Error('Inga låtar klarade filtren. Ta bort något filter.');
+  if(uris.length<20)note=` (Bara ${uris.length} låtar klarade filtren.)`;
   const name='Bilradio auto '+new Date().toLocaleString('sv-SE',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
   const id=(await api('/me/playlists',access,'POST',{name,public:false})).id;
   await api(`/playlists/${id}/items`,access,'PUT',{uris});
@@ -255,7 +312,7 @@ $('go').onclick=async()=>{
     if(match){const [a,b]=match.competitions[0].competitors;line+=` I dag möts ${a.team.displayName} och ${b.team.displayName}.`}
     if(spot)line+=` Inte långt härifrån finns ${spot}.`;
     line+=` Klockan är ${new Date().toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'})}.`;
-    say(line+" Let's go, slay queens!");
+    say(line+" Let's go, slay queens!"+note);
     await(await prepare([[line,'sv-SE',1,1,0],["Let's go, slay queens!",'en-US',1,1,0]]))();
     if(navigator.audioSession)navigator.audioSession.type='auto';
     if(!await playOn(access,{context_uri:'spotify:playlist:'+id})){
