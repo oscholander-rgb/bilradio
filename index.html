@@ -27,8 +27,6 @@ input{box-sizing:border-box;width:100%;font:inherit;padding:10px;margin:4px 0 12
 <details id="setup">
 <summary>Inställningar</summary>
 <label>Spotify Client ID<input id="cid"></label>
-<label>Röst<select id="voice" style="display:block;width:100%;font:inherit;padding:8px;margin:4px 0 8px"></select></label>
-<p><button id="test">Provlyssna</button></p>
 <button id="login">Logga in på Spotify</button>
 </details>
 <script>
@@ -81,23 +79,9 @@ for(const m in MOODS)$('moods').insertAdjacentHTML('beforeend',`<label><input ty
 const pick=a=>a[Math.floor(Math.random()*a.length)];
 const mix=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
 const speak=(text,lang='sv-SE')=>new Promise(done=>{
-  const u=new SpeechSynthesisUtterance(text);u.lang=lang;
-  const v=speechSynthesis.getVoices().filter(v=>v.lang.replace('_','-')===lang);
-  const best=v.find(x=>/premium|enhanced|förbättrad/i.test(x.name+x.voiceURI))||v.find(x=>/Klara|Alva|Samantha/.test(x.name));
-  const mine=speechSynthesis.getVoices().find(x=>x.voiceURI===get('voice'));
-  if(mine||best){u.voice=mine||best;u.lang=u.voice.lang}
-  u.rate=1.03;u.pitch=1.05;u.onend=u.onerror=done;
+  const u=new SpeechSynthesisUtterance(text);u.lang=lang;u.onend=u.onerror=done;
   speechSynthesis.speak(u);setTimeout(done,25000);
 });
-function voices(){
-  const all=speechSynthesis.getVoices().filter(v=>/^sv/i.test(v.lang));
-  $('voice').replaceChildren(new Option('Automatiskt',''),...all.map(v=>new Option(v.name+(/premium|enhanced/i.test(v.voiceURI)?' (förbättrad)':''),v.voiceURI)));
-  $('voice').value=get('voice');
-}
-voices();speechSynthesis.onvoiceschanged=voices;
-$('voice').onfocus=voices;
-$('voice').onchange=e=>set('voice',e.target.value);
-$('test').onclick=()=>{speechSynthesis.cancel();speak("Hej, det här är Bilradion. Let's go, slay queens!")};
 async function api(path,access,method='GET',body){
   const r=await fetch('https://api.spotify.com/v1'+path,{method,headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});
   if(r.status===403)throw Error('Spotify nekade. Tryck på Logga in på Spotify igen.');
@@ -165,7 +149,7 @@ $('go').onclick=async()=>{
     if(spot)line+=` Inte långt härifrån finns ${spot}.`;
     line+=` Klockan är ${new Date().toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'})}.`;
     say(line+" Let's go, slay queens!");
-    await speak(line+" Let's go, slay queens!");
+    await speak(line);await speak("Let's go, slay queens!",'en-US');
     const d=(await api('/me/player/devices',access)).devices||[];
     const dev=d.find(x=>x.is_active)||d.find(x=>x.type==='Smartphone');
     if(!dev)throw Error('Öppna Spotify, spela en sekund, gå tillbaka hit och tryck på start.');
