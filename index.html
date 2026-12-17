@@ -126,10 +126,12 @@ async function playOn(access,body){
 async function prepare(parts){
   const audio=await aiVoice(parts.map(p=>p[0]).join(' <long pause> '));
   return async()=>{
+    if(audio&&navigator.audioSession)navigator.audioSession.type='playback';
     if(audio)await Promise.race([ctx.resume(),wait(1000)]);
     if(audio&&ctx.state==='running'){
       const src=ctx.createBufferSource();src.buffer=audio;src.connect(ctx.destination);
       await new Promise(done=>{src.onended=done;src.start();setTimeout(done,audio.duration*1000+2000)});
+      if(navigator.audioSession)navigator.audioSession.type='auto'; // lämnar tillbaka ljudet till Spotify
     }else for(const [text,lang,pitch,rate,pause] of parts){await speak(text,lang,pitch,rate);if(pause)await wait(pause)}
   };
 }
@@ -183,15 +185,26 @@ async function build(access,daytime,w,city,match){
     :[...mix(moods).slice(0,6),...taste.slice(0,4)].map(g=>mine.length||moods.includes(g)?`genre:"${g}"`:g);
   if(!base.length)base=['genre:"pop"','genre:"rock"'];
 
-  const queries=Array.from({length:16},(_,i)=>[base[i%base.length],free,more.length?more[i%more.length]:'',years.length?'year:'+years[i%years.length]:''].filter(Boolean).join(' '));
+  // varje val blir en egen grupp som får lika stor del av listan
+  const word=(q,w)=>({qs:[q],test:t=>[t.name,t.album?.name].join(' ').toLowerCase().includes(w)});
+  const groups=[
+    ...styles.map(g=>({qs:[`genre:"${g}"`]})),
+    ...years.map(y=>({qs:['year:'+y]})),
+    ...more.map(m=>word(m,m.split(' ')[0])),
+    ...[...document.querySelectorAll('#moods input:checked')].filter(i=>MOODS[i.value].length).map(i=>({qs:MOODS[i.value].map(g=>g.endsWith('0s')?'year:'+(g==='80s'?'1980-1989':'1990-1999'):`genre:"${g}"`)})),
+    ...(free?[{qs:[free]}]:[])];
+  // bara sökord eller inga val: din smak får en lika stor del
+  if(!groups.length||(free&&groups.length===1))groups.push({qs:base});
   const found=new Map();
-  for(let i=0;i<queries.length;i+=4){
-    const res=await Promise.all(queries.slice(i,i+4).map(q=>api('/search?'+new URLSearchParams({q,type:'track',limit:10,offset:Math.floor(Math.random()*20)*10}),access)));
-    for(const t of res.flatMap(r=>r.tracks?.items||[]))found.set(t.id,t);
+  const rounds=Math.max(3,Math.ceil(16/groups.length));
+  const jobs=groups.flatMap((g,n)=>Array.from({length:rounds},(_,i)=>({g,n,q:g.qs[i%g.qs.length]})));
+  for(let i=0;i<jobs.length;i+=4){
+    await Promise.all(jobs.slice(i,i+4).map(async({g,n,q})=>{
+      const r=await api('/search?'+new URLSearchParams({q,type:'track',limit:10,offset:Math.floor(Math.random()*10)*10}),access);
+      for(const t of r.tracks?.items||[])if(!found.has(t.id)&&(!g.test||g.test(t)))found.set(t.id,{...t,group:n});
+    }));
   }
-  const text=t=>[t.name,t.album?.name].join(' ').toLowerCase();
-  const fits=t=>!more.length||more.some(m=>text(t).includes(m.split(' ')[0]));
-  let fresh=mix([...found.values()].filter(t=>!heard.has(t.id)&&!t.artists.some(a=>known.has(a.id))&&fits(t)));
+  let fresh=mix([...found.values()].filter(t=>!heard.has(t.id)&&!t.artists.some(a=>known.has(a.id))));
   // högst 6 bekanta låtar, och bara om inga stil- eller sökfilter är valda
   let old=styles.length||years.length||more.length||free?[]:mix([...tracks]).slice(0,40);
 
@@ -204,6 +217,10 @@ async function build(access,daytime,w,city,match){
   const perArtist={};
   fresh=fresh.filter(t=>(perArtist[t.artists[0].id]=(perArtist[t.artists[0].id]||0)+1)<=2);
 
+  // turas om mellan grupperna så att ingen tar över
+  const piles=groups.map((_,n)=>fresh.filter(t=>t.group===n));
+  fresh=[];
+  while(piles.some(p=>p.length))for(const p of piles)if(p.length)fresh.push(p.shift());
   const special=[];
   if(match||document.querySelector('#moods input[value="⚽ Matchdag"]').checked){
     for(const [q,re,n] of [['Hammarby',/hammarby|bajen/i,3],['track:"Just idag är jag stark" artist:Kenta',/just idag/i,1],['Brommapojkarna',/brommapojk/i,2]]){
@@ -233,6 +250,11 @@ async function build(access,daytime,w,city,match){
 
 const JOKES=[
 ['Vad sa den ena väggen till den andra?','Vi ses i hörnet!'],
+['Vilket djur är bäst på att spela kort?','Geparden. Fast han fuskar.'],
+['Varför tog mannen med sig en stege till baren?','Han hade hört att drinkarna gick på huset.'],
+['Vad sa havet till stranden?','Ingenting, det bara vinkade.'],
+['Hur vet man att en bil är trött?','Den går på sista droppen.'],
+['Jag har börjat på gym för bilar.','Det går trögt, jag fastnar alltid i utväxlingen.'],
 ['Vad kallar man en bumerang som inte kommer tillbaka?','En pinne.'],
 ['Vad sa nollan till åttan?','Snyggt skärp!'],
 ['Varför kan inte cykeln stå av sig själv?','Den är tvåtrött.'],
@@ -240,6 +262,24 @@ const JOKES=[
 ['Vad får man om man korsar en snögubbe med en vampyr?','Frostbett!'],
 ['Varför gick inte skelettet på festen?','Han hade ingen kropp att gå med.'],
 ['Två tomater går över gatan och en blir överkörd. Vad säger den andra?','Kom nu, ketchup!']];
+// väljer något som inte sagts nyligen, även efter omladdning
+function fresh(list){
+  let old=[];try{old=JSON.parse(get('said')||'[]')}catch{}
+  const left=list.filter(x=>!old.includes(x));
+  const x=pick(left.length?left:list);
+  set('said',JSON.stringify([...old,x].slice(-25)));
+  return x;
+}
+const FILTERTALK={'Rock':'Rock beställt. Luftgitarr endast vid rött ljus.','Metal':'Metal på gång. Grannbilen får skylla sig själv.','Jazz':'Jazz. Nu kör vi plötsligt väldigt sofistikerat.','Klassiskt':'Klassiskt. Blinkersen går i tre fjärdedels takt.','Country':'Country. Din bil är nu en pickup, i alla fall i fantasin.','Hip hop':'Hip hop. Nicka med, men håll blicken på vägen.','House':'House. Baksätet är nu ett dansgolv.','Svenskt':'Svenskt i högtalarna. Allsång är tillåtet.','Franskt':'Franskt. Oui oui, sa föraren utan att förstå ett ord.','Italienskt':'Italienskt. Gestikulera gärna, men med en hand på ratten.','Koreanskt':'K-pop. Koreografin får vänta tills du parkerat.','80-tal':'Åttiotal. Axelvaddarna är inte obligatoriska.','90-tal':'Nittiotal. Någon borde spola tillbaka ett kassettband.','Akustiskt':'Akustiskt. Som en lägereld, fast utan brandrisk.','Instrumentalt':'Instrumentalt. Sjunga får du göra själv.','Hög energi':'Hög energi, men samma hastighetsgräns som förut.','Vemodig':'Lite vemod. Vindrutan får vara den som gråter.','Covers':'Covers. Gamla låtar i lånade kläder.'};
+function banter(moods){
+  const picks=['sound','genre','lang','era','more'].flatMap(checked);
+  const free=$('free').value.trim();
+  const options=[...moods.map(m=>SAY[m]),...picks.map(p=>FILTERTALK[p]||fresh([`Du bad om ${p.toLowerCase()}, och vem är jag att säga emot?`,`${p} står på menyn. Smaklig lyssning.`,`Någon här har bockat i ${p.toLowerCase()}. Modigt.`]))];
+  if(free)options.push(fresh([`Dagens hemliga ingrediens är ${free}.`,`Du skrev ${free}. Jag har letat i alla skåp.`,`${free}, sa du. Ditt önskemål är min spellista.`]));
+  if(+$('bpmMin').value)options.push(`Minst ${$('bpmMin').value} slag i minuten. Pulsen får följa med om den vill.`);
+  if(!options.length)return fresh(['Inga filter i dag. Du litar på mig, vilket är modigt.','Fria tyglar. Det här kan bli hur som helst.','Jag har valt helt själv och ångrar ingenting.','Överraskningsläge på. Klaga gärna i efterhand.']);
+  return mix(options).slice(0,2).join(' ');
+}
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 let timer,lock;
 const told=new Set();
@@ -269,7 +309,7 @@ async function startDJ(moods,city){
         if(count&&count%3===0){
           const clock=new Date().toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'});
           const info=Math.random()<.5?await fact():null;
-          const [setup,punch]=pick(JOKES);
+          const [setup,punch]=fresh(JOKES.map(x=>x.join('|'))).split('|');
           const next=`Nu kommer ${t.name} med ${t.artists[0].name}. Klockan är ${clock}.`;
           const parts=info?[[info,'sv-SE',1.1,1,400]]:[['Dags för ett pappaskämt!','sv-SE',1.2,1.05,600],[setup,'sv-SE',1.1,.95,1800],[punch,'sv-SE',1.3,.9,1300]];
           parts.push([next,'sv-SE',1.05,1.05,0],["Let's go, slay queens!",'en-US',1.2,1,0]);
@@ -306,8 +346,8 @@ $('go').onclick=async()=>{
     const id=await build(access,mood,w,city,match);
     const hello={morgon:'God morgon',dag:'Hej hej',kvall:'God kväll',natt:'Sent ute i natt',regn:'Vindrutetorkarna på'}[mood];
     const moods=[...document.querySelectorAll('#moods input:checked')].map(i=>i.value);
-    let line=`${hello}${city?', '+city:''}! ${pick(['Bilradion är i luften.','Här är din egen station.','Välkommen ombord.'])}`;
-    line+=' '+(moods.length?moods.slice(0,3).map(m=>SAY[m]).join(' '):'Jag har valt musiken åt dig.');
+    let line=`${hello}${city?', '+city:''}! ${fresh(['Bilradion är i luften.','Här är din egen station.','Välkommen ombord.','Du har hamnat på rätt frekvens.','Det här är radion som vet var du parkerat.','Spänn fast dig, vi sänder.','Bästa stationen i just den här bilen.'])}`;
+    line+=' '+banter(moods);
     if(w)line+=` Ute är det ${Math.round(w.temperature_2m)} grader.`;
     if(match){const [a,b]=match.competitions[0].competitors;line+=` I dag möts ${a.team.displayName} och ${b.team.displayName}.`}
     if(spot)line+=` Inte långt härifrån finns ${spot}.`;
