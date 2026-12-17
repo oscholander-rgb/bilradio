@@ -74,13 +74,18 @@ async function football(){
   const local=games.find(e=>/AIK|Djurg|Hammarby/i.test(e.name));
   return local||games[0];
 }
-const MOODS={'⚡ Pepp':['dance pop','power pop'],'😌 Lugn':['chill','acoustic'],'🎉 Fest':['house','eurodance'],'🌧️ Deppig':['sad','singer-songwriter'],'📼 Nostalgi':['80s','90s'],'🎸 Ös':['hard rock','punk']};
+const MOODS={'⚡ Pepp':['dance pop','power pop'],'😌 Lugn':['chill','acoustic'],'🎉 Fest':['house','eurodance'],'🌧️ Deppig':['sad','singer-songwriter'],'📼 Nostalgi':['80s','90s'],'🎸 Ös':['hard rock','punk'],'❤️ Kär':['r&b','soul'],'😤 Arg':['metal','drill'],'🧘 Fokus':['ambient','lo-fi'],'☀️ Sommar':['reggae','tropical house'],'🕺 Dans':['disco','funk'],'😎 Kaxig':['hip hop','trap'],'🥱 Trött':['indie pop','bossa nova'],'⚽ Matchdag':['stadium rock','big room']};
+const SAY={'⚡ Pepp':'Energin är på topp, så nu drar vi upp tempot.','😌 Lugn':'Axlarna ner. Vi tar det mjukt en stund.','🎉 Fest':'Festen börjar redan i bilen.','🌧️ Deppig':'Lite tung dag? Jag håller dig sällskap.','📼 Nostalgi':'Vi spolar tillbaka bandet till förr.','🎸 Ös':'Håll i ratten, nu blir det ös.','❤️ Kär':'Någon är visst kär. Här kommer mys.','😤 Arg':'Ut med ilskan, men lugn med gasen.','🧘 Fokus':'Fokusläge. Jag pratar inte mer än så här.','☀️ Sommar':'Vi låtsas att det är juli.','🕺 Dans':'Axeldans är tillåtet vid rött ljus.','😎 Kaxig':'Du äger vägen i dag, åtminstone i ditt huvud.','🥱 Trött':'Sakta men säkert vaknar vi till.','⚽ Matchdag':'Det är matchdag i hjärtat.'};
 for(const m in MOODS)$('moods').insertAdjacentHTML('beforeend',`<label><input type="checkbox" value="${m}">${m}</label>`);
 const pick=a=>a[Math.floor(Math.random()*a.length)];
 const mix=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
-const speak=text=>new Promise(done=>{
-  const u=new SpeechSynthesisUtterance(text);u.lang='sv-SE';u.onend=u.onerror=done;
-  speechSynthesis.speak(u);setTimeout(done,15000);
+const speak=(text,lang='sv-SE')=>new Promise(done=>{
+  const u=new SpeechSynthesisUtterance(text);u.lang=lang;
+  const v=speechSynthesis.getVoices().filter(v=>v.lang.replace('_','-')===lang);
+  const best=v.find(x=>/premium|enhanced|förbättrad/i.test(x.name+x.voiceURI))||v.find(x=>/Klara|Alva|Samantha/.test(x.name));
+  if(best)u.voice=best;
+  u.rate=1.03;u.pitch=1.05;u.onend=u.onerror=done;
+  speechSynthesis.speak(u);setTimeout(done,25000);
 });
 async function api(path,access,method='GET',body){
   const r=await fetch('https://api.spotify.com/v1'+path,{method,headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});
@@ -125,11 +130,15 @@ $('go').onclick=async()=>{
     const mood=w&&w.weather_code>=51?'regn':h<5||h>=22?'natt':h<10?'morgon':h<17?'dag':'kvall';
     const id=await build(access,mood);
     const hello={morgon:'God morgon',dag:'Hej hej',kvall:'God kväll',natt:'Sent ute i natt',regn:'Vindrutetorkarna på'}[mood];
-    let line=`${hello}${city?', '+city:''}! Du lyssnar på Bilradion.`;
-    if(w)line+=` Det är ${Math.round(w.temperature_2m)} grader ute.`;
+    const moods=[...document.querySelectorAll('#moods input:checked')].map(i=>i.value);
+    let line=`${hello}${city?', '+city:''}! ${pick(['Bilradion är i luften.','Här är din egen station.','Välkommen ombord.'])}`;
+    line+=' '+(moods.length?moods.slice(0,3).map(m=>SAY[m]).join(' '):'Jag har valt musiken åt dig.');
+    if(w)line+=` Ute är det ${Math.round(w.temperature_2m)} grader.`;
     if(match){const [a,b]=match.competitions[0].competitors;line+=` I dag möts ${a.team.displayName} och ${b.team.displayName}.`}
     if(spot)line+=` Inte långt härifrån finns ${spot}.`;
-    say(line);await speak(line);
+    line+=` Klockan är ${new Date().toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'})}.`;
+    say(line+" Let's go, slay queens!");
+    await speak(line);await speak("Let's go, slay queens!",'en-US');
     const d=(await api('/me/player/devices',access)).devices||[];
     const dev=d.find(x=>x.is_active)||d.find(x=>x.type==='Smartphone');
     if(!dev)throw Error('Öppna Spotify, spela en sekund, gå tillbaka hit och tryck på start.');
