@@ -6,32 +6,82 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Bilradion</title>
 <style>
-:root{color-scheme:dark;--bg:#14233b;--fg:#fff3d6;--hot:#ff5da2;--sun:#ffc43d}
-body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.5 system-ui,sans-serif;padding:calc(20px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom));max-width:460px;margin-inline:auto}
-h1{font:italic 900 52px/1 "Arial Narrow",system-ui;color:var(--hot);margin:0 0 4px}
-button{font:inherit;font-weight:700;border:0;border-radius:99px;padding:12px 20px;background:var(--fg);color:var(--bg)}
-#go{display:block;width:220px;height:220px;margin:28px auto;font-size:30px;background:var(--sun)}
-input{box-sizing:border-box;width:100%;font:inherit;padding:10px;margin:4px 0 12px;border-radius:8px;border:1px solid var(--fg);background:transparent;color:inherit}
-.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
-.chips label{border:2px solid var(--hot);border-radius:99px;padding:8px 14px}
-.chips label:has(:checked){background:var(--hot);color:var(--bg)}
-.chips input{width:auto;margin:0 6px 0 0}
-#status{min-height:3em}
+:root{color-scheme:dark;--bg:#0c1611;--panel:#13241b;--line:#27443348;--edge:#2f5740;--fg:#eef4ef;--mute:#8da699;--green:#1faa59;--red:#d92b2b;--sun:#8be6ae}
+*{box-sizing:border-box}
+.bg{position:fixed;inset:0;width:100%;height:100%;z-index:-1}
+.pitch::before,.pitch::after{opacity:.6}
+html{background:var(--bg)}
+body{margin:0;position:relative;background:transparent;color:var(--fg);font:16px/1.5 "Avenir Next","Helvetica Neue",system-ui,sans-serif;max-width:480px;margin-inline:auto;padding:0 20px calc(28px + env(safe-area-inset-bottom))}
+.scarf{height:10px;margin:0 -20px;position:relative;top:env(safe-area-inset-top);background:linear-gradient(90deg,#1faa59 0 12.5%,#fff 12.5% 25%,#1faa59 25% 37.5%,#fff 37.5% 50%,#d92b2b 50% 62.5%,#111 62.5% 75%,#d92b2b 75% 87.5%,#111 87.5%)}
+header{padding:calc(34px + env(safe-area-inset-top)) 0 4px}
+h1{font:italic 800 46px/1 "Avenir Next Condensed","Arial Narrow",system-ui,sans-serif;letter-spacing:-.01em;margin:0}
+#status{min-height:3em;margin:8px 0 0;color:var(--mute)}
+.pitch{position:relative;display:grid;place-items:center;height:210px;margin:8px 0 22px}
+.pitch::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px solid var(--edge)}
+.pitch::after{content:"";position:absolute;width:170px;height:170px;border:1px solid var(--edge);border-radius:50%}
+#go{position:relative;z-index:1;width:116px;height:116px;border-radius:50%;background:#0a0a0a;color:#fff;font:italic 800 24px "Avenir Next Condensed","Arial Narrow",system-ui,sans-serif;border:3px solid var(--red);box-shadow:0 0 0 6px rgba(10,10,10,.6),0 0 0 8px var(--red);transition:transform .15s}
+#go:active{transform:scale(.95)}
+#go:disabled{opacity:.6}
+button{font:inherit;font-weight:600;border:0;border-radius:99px;padding:10px 18px;background:var(--fg);color:var(--bg)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips label{position:relative;margin:0;border:1px solid #5f8a72;border-radius:99px;padding:6px 13px;font-size:15px;color:#e6efe9;background:rgba(5,9,7,.78);transition:background .15s,color .15s}
+.chips label:has(:checked){background:var(--green);border-color:var(--green);color:#fff}
+.chips label:has(:focus-visible){outline:2px solid #fff;outline-offset:2px}
+.chips input{position:absolute;opacity:0;inset:0;margin:0;width:100%;height:100%}
+details{border-top:1px solid #5f8a7266;padding:14px 0}
+details#filters{margin-top:22px}
+summary{cursor:pointer;color:var(--fg);font-weight:600;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";float:right;color:var(--mute)}
+details[open] summary::after{content:"−"}
+details>*{margin-top:14px}
+details>summary{margin-top:0}
+details p{margin:18px 0 8px;color:#c7d8ce;font-size:14px}
+label{display:block;color:var(--mute);font-size:14px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+input[type=text],input[type=number],input[type=password],input:not([type]){width:100%;margin-top:6px;padding:11px 12px;font:inherit;font-size:16px;color:var(--fg);background:rgba(5,9,7,.78);border:1px solid #5f8a72;border-radius:10px}
+input:focus-visible{outline:2px solid var(--green)}
+#login{background:var(--red);color:#fff}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
+<svg class="bg" viewBox="0 0 400 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs>
+<linearGradient id="gA" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0f4a29"/><stop offset="1" stop-color="#0a1b12"/></linearGradient>
+<linearGradient id="gB" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a0f12"/><stop offset="1" stop-color="#0b0b0b"/></linearGradient>
+<path id="shield" d="M0 0H220V190Q220 290 110 340Q0 290 0 190Z"/>
+<clipPath id="left"><polygon points="0,0 270,0 130,800 0,800"/></clipPath>
+<clipPath id="right"><polygon points="270,0 400,0 400,800 130,800"/></clipPath>
+</defs>
+<rect width="400" height="800" fill="url(#gA)" clip-path="url(#left)"/>
+<rect width="400" height="800" fill="url(#gB)" clip-path="url(#right)"/>
+<g transform="translate(14 90) rotate(-8 110 170)"><use href="#shield" fill="#1faa59" fill-opacity=".10" stroke="#fff" stroke-opacity=".28" stroke-width="3"/>
+<text x="110" y="205" text-anchor="middle" font-family="Avenir Next Condensed,Arial Narrow,sans-serif" font-style="italic" font-weight="800" font-size="104" fill="#fff" fill-opacity=".14">HIF</text></g>
+<g transform="translate(166 340) rotate(8 110 170)"><use href="#shield" fill="#d92b2b" fill-opacity=".14" stroke="#fff" stroke-opacity=".28" stroke-width="3"/>
+<text x="110" y="205" text-anchor="middle" font-family="Avenir Next Condensed,Arial Narrow,sans-serif" font-style="italic" font-weight="800" font-size="104" fill="#fff" fill-opacity=".14">BP</text></g>
+<g stroke="#fff" stroke-opacity=".07" stroke-width="2" fill="none"><circle cx="200" cy="640" r="90"/><line x1="0" y1="640" x2="400" y2="640"/></g>
+</svg>
+<div class="scarf"></div>
+<header>
 <h1>Bilradion</h1>
 <p id="status">Parkera, tryck på start och kör.</p>
+</header>
+<div class="pitch"><button id="go">Starta</button></div>
 <div id="moods" class="chips"></div>
-<details id="filters"><summary>Filter</summary>
+<details id="filters" open><summary>Filter</summary>
+<div class="row">
 <label>Lägsta BPM<input id="bpmMin" type="number" inputmode="numeric"></label>
 <label>Högsta BPM<input id="bpmMax" type="number" inputmode="numeric"></label>
-<div id="sound" class="chips"></div><p>Genre</p><div id="genre" class="chips"></div>
-<p>Språk och land</p><div id="lang" class="chips"></div><p>Årtionde</p><div id="era" class="chips"></div>
+</div>
+<p>Ljud</p><div id="sound" class="chips"></div>
+<p>Genre</p><div id="genre" class="chips"></div>
+<p>Elektroniskt</p><div id="elec" class="chips"></div>
+<p>Språk och land</p><div id="lang" class="chips"></div>
+<p>Årtionde</p><div id="era" class="chips"></div>
 <p>Övrigt</p><div id="more" class="chips"></div>
 <label>Eget sökord<input id="free" placeholder="t.ex. saxofon"></label>
 </details>
-<button id="go">Starta</button>
 <details id="setup">
 <summary>Inställningar</summary>
 <label>Spotify Client ID<input id="cid"></label>
@@ -123,8 +173,8 @@ async function playOn(access,body){
   }
   return false;
 }
-async function prepare(parts){
-  const audio=await aiVoice(parts.map(p=>p[0]).join(' <long pause> '));
+async function prepare(parts,useAI=true){
+  const audio=useAI&&await aiVoice(parts.map(p=>p[0]).join(' <long pause> '));
   return async()=>{
     if(audio&&navigator.audioSession)navigator.audioSession.type='playback';
     if(audio)await Promise.race([ctx.resume(),wait(1000)]);
@@ -146,7 +196,8 @@ async function api(path,access,method='GET',body,tries=0){
 const SOUND={'Akustiskt':f=>f.acousticness>.6,'Elektriskt':f=>f.acousticness<.2,'Instrumentalt':f=>f.instrumentalness>.5,'Med sång':f=>f.instrumentalness<.3,
   'Hög energi':f=>f.energy>.7,'Låg energi':f=>f.energy<.45,'Dansant':f=>f.danceability>.65,'Glad':f=>f.valence>.6,'Vemodig':f=>f.valence<.35,'Live':f=>f.liveness>.6,'Mycket text':f=>f.speechiness>.2};
 const GROUPS={
-  genre:{'Pop':'pop','Rock':'rock','Gitarrtungt':'blues rock','Metal':'metal','Hip hop':'hip hop','R&B':'r&b','House':'house','Techno':'techno','Indie':'indie','Jazz':'jazz','Blues':'blues','Country':'country','Folk':'folk','Klassiskt':'classical','Reggae':'reggae','Punk':'punk','Soul':'soul','Funk':'funk'},
+  genre:{'Pop':'pop','Rock':'rock','Gitarrtungt':'blues rock','Metal':'metal','Hip hop':'hip hop','R&B':'r&b','Indie':'indie','Jazz':'jazz','Blues':'blues','Country':'country','Folk':'folk','Klassiskt':'classical','Reggae':'reggae','Punk':'punk','Soul':'soul','Funk':'funk','Alternativt':'alternative','Grunge':'grunge','Emo':'emo','Ska':'ska','Schlager':'schlager','Gospel':'gospel','Latin':'latin','Afrobeat':'afrobeat','Disco':'disco'},
+  elec:{'Hardcore':'hardcore techno','Gabber':'gabber','Happy hardcore':'happy hardcore','Hardstyle':'hardstyle','Hard techno':'hard techno','Drum and bass':'drum and bass','Neurofunk':'neurofunk','Liquid DnB':'liquid funk','Jungle':'jungle','Dubstep':'dubstep','Trance':'trance','Psytrance':'psytrance','Techno':'techno','Minimal':'minimal techno','House':'house','Deep house':'deep house','Tech house':'tech house','Progressive house':'progressive house','Electro':'electro','EDM':'edm','Eurodance':'eurodance','Synthwave':'synthwave','Breakbeat':'breakbeat','UK garage':'uk garage','Future bass':'future bass','Ambient':'ambient','Lo-fi':'lo-fi'},
   lang:{'Svenskt':'swedish pop','Spanskt':'latin pop','Franskt':'french pop','Tyskt':'german pop','Italienskt':'italian pop','Koreanskt':'k-pop','Japanskt':'j-pop','Arabiskt':'arab pop','Afrikanskt':'afrobeats','Brasilianskt':'mpb'},
   era:{'60-tal':'1960-1969','70-tal':'1970-1979','80-tal':'1980-1989','90-tal':'1990-1999','00-tal':'2000-2009','10-tal':'2010-2019','20-tal':'2020-2026'},
   more:{'Covers':'cover','Akustiska versioner':'acoustic version','Remixer':'remix'}};
@@ -177,7 +228,7 @@ async function build(access,daytime,w,city,match){
   const min=+$('bpmMin').value||0,max=+$('bpmMax').value||999;
   const measured=pickedSound.length>0||min>0||max<999;
   const val=g=>checked(g).map(n=>GROUPS[g][n]);
-  const styles=[...val('genre'),...val('lang')],years=val('era'),more=val('more'),free=$('free').value.trim();
+  const styles=[...val('genre'),...val('elec'),...val('lang')],years=val('era'),more=val('more'),free=$('free').value.trim();
   const moods=[...document.querySelectorAll('#moods input:checked')].flatMap(i=>MOODS[i.value]).filter(g=>!g.endsWith('0s'));
   const mine=mix([...new Set(artists.flatMap(a=>a.genres||[]))]);
   const taste=mine.length?mine.slice(0,6):mix(artists.map(a=>a.name)).slice(0,6).map(n=>n);
@@ -270,9 +321,9 @@ function fresh(list){
   set('said',JSON.stringify([...old,x].slice(-25)));
   return x;
 }
-const FILTERTALK={'Rock':'Rock beställt. Luftgitarr endast vid rött ljus.','Metal':'Metal på gång. Grannbilen får skylla sig själv.','Jazz':'Jazz. Nu kör vi plötsligt väldigt sofistikerat.','Klassiskt':'Klassiskt. Blinkersen går i tre fjärdedels takt.','Country':'Country. Din bil är nu en pickup, i alla fall i fantasin.','Hip hop':'Hip hop. Nicka med, men håll blicken på vägen.','House':'House. Baksätet är nu ett dansgolv.','Svenskt':'Svenskt i högtalarna. Allsång är tillåtet.','Franskt':'Franskt. Oui oui, sa föraren utan att förstå ett ord.','Italienskt':'Italienskt. Gestikulera gärna, men med en hand på ratten.','Koreanskt':'K-pop. Koreografin får vänta tills du parkerat.','80-tal':'Åttiotal. Axelvaddarna är inte obligatoriska.','90-tal':'Nittiotal. Någon borde spola tillbaka ett kassettband.','Akustiskt':'Akustiskt. Som en lägereld, fast utan brandrisk.','Instrumentalt':'Instrumentalt. Sjunga får du göra själv.','Hög energi':'Hög energi, men samma hastighetsgräns som förut.','Vemodig':'Lite vemod. Vindrutan får vara den som gråter.','Covers':'Covers. Gamla låtar i lånade kläder.'};
+const FILTERTALK={'Hardstyle':'Hardstyle. Gaspedalen och basen tävlar om uppmärksamheten.','Hardcore':'Hardcore. Nackmusklerna har börjat värma upp.','Drum and bass':'Drum and bass. Hjärtat slår snabbare än motorn.','Trance':'Trance. Stirra rakt fram, men inte för länge.','Dubstep':'Dubstep. Basen kommer att drabba även bagaget.','Rock':'Rock beställt. Luftgitarr endast vid rött ljus.','Metal':'Metal på gång. Grannbilen får skylla sig själv.','Jazz':'Jazz. Nu kör vi plötsligt väldigt sofistikerat.','Klassiskt':'Klassiskt. Blinkersen går i tre fjärdedels takt.','Country':'Country. Din bil är nu en pickup, i alla fall i fantasin.','Hip hop':'Hip hop. Nicka med, men håll blicken på vägen.','House':'House. Baksätet är nu ett dansgolv.','Svenskt':'Svenskt i högtalarna. Allsång är tillåtet.','Franskt':'Franskt. Oui oui, sa föraren utan att förstå ett ord.','Italienskt':'Italienskt. Gestikulera gärna, men med en hand på ratten.','Koreanskt':'K-pop. Koreografin får vänta tills du parkerat.','80-tal':'Åttiotal. Axelvaddarna är inte obligatoriska.','90-tal':'Nittiotal. Någon borde spola tillbaka ett kassettband.','Akustiskt':'Akustiskt. Som en lägereld, fast utan brandrisk.','Instrumentalt':'Instrumentalt. Sjunga får du göra själv.','Hög energi':'Hög energi, men samma hastighetsgräns som förut.','Vemodig':'Lite vemod. Vindrutan får vara den som gråter.','Covers':'Covers. Gamla låtar i lånade kläder.'};
 function banter(moods){
-  const picks=['sound','genre','lang','era','more'].flatMap(checked);
+  const picks=['sound','genre','elec','lang','era','more'].flatMap(checked);
   const free=$('free').value.trim();
   const options=[...moods.map(m=>SAY[m]),...picks.map(p=>FILTERTALK[p]||fresh([`Du bad om ${p.toLowerCase()}, och vem är jag att säga emot?`,`${p} står på menyn. Smaklig lyssning.`,`Någon här har bockat i ${p.toLowerCase()}. Modigt.`]))];
   if(free)options.push(fresh([`Dagens hemliga ingrediens är ${free}.`,`Du skrev ${free}. Jag har letat i alla skåp.`,`${free}, sa du. Ditt önskemål är min spellista.`]));
@@ -306,7 +357,7 @@ async function startDJ(moods,city){
       if(now.is_playing&&t&&t.id!==last){
         if(last)count++;
         last=t.id;
-        if(count&&count%3===0){
+        if(count&&count%5===0){
           const clock=new Date().toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'});
           const info=Math.random()<.5?await fact():null;
           const [setup,punch]=fresh(JOKES.map(x=>x.join('|'))).split('|');
@@ -314,7 +365,7 @@ async function startDJ(moods,city){
           const parts=info?[[info,'sv-SE',1.1,1,400]]:[['Dags för ett pappaskämt!','sv-SE',1.2,1.05,600],[setup,'sv-SE',1.1,.95,1800],[punch,'sv-SE',1.3,.9,1300]];
           parts.push([next,'sv-SE',1.05,1.05,0],["Let's go, slay queens!",'en-US',1.2,1,0]);
           say(info?info+' (Fakta: Wikipedia)':setup+' … '+punch);
-          const play=await prepare(parts);
+          const play=await prepare(parts,!info); // platsfakta läses av telefonens röst
           await api('/me/player/pause',access,'PUT');
           await play();
           try{await api('/me/player/seek?position_ms=0',access,'PUT')}
